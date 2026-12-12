@@ -1,0 +1,2 @@
+$files = @(Get-ChildItem app\src\main -Recurse -File -Include *.kt,AndroidManifest.xml) + @(Get-Item app\build.gradle.kts, gradle\libs.versions.toml, .github\workflows\build-apk.yml)
+$files | ForEach-Object { "===== $(Resolve-Path -Relative $_.FullName) ====="; Get-Content -Raw $_.FullName } | Set-Content -Encoding utf8 "$([Environment]::GetFolderPath('Desktop'))\stage4_code.txt"

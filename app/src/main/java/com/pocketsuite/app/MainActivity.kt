@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SuiteStore.init(this)
+        com.pocketsuite.app.planner.Reminders.rescheduleAll(this)
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
 
         authLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
