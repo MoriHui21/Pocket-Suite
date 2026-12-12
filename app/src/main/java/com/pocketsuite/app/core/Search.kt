@@ -1,5 +1,6 @@
 package com.pocketsuite.app.core
 
+import com.pocketsuite.app.notes.noteHits
 import com.pocketsuite.app.planner.habitHits
 import com.pocketsuite.app.planner.plannerHits
 
@@ -11,7 +12,7 @@ class SearchHit(val appTitle: String, val text: String)
  * a function that takes what the user typed and returns matching hits.
  */
 object SearchRegistry {
-    val providers = mutableListOf<(String) -> List<SearchHit>>(::testItemHits, ::plannerHits, ::habitHits)
+    val providers = mutableListOf<(String) -> List<SearchHit>>(::testItemHits, ::plannerHits, ::habitHits, ::noteHits)
 
     fun search(query: String): List<SearchHit> = providers.flatMap { it(query) }
 }
