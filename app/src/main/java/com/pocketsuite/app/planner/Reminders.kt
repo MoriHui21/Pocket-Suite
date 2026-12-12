@@ -53,6 +53,7 @@ object Reminders {
     /** Alarms are lost when the phone restarts, so set them all again. */
     fun rescheduleAll(context: Context) {
         for (task in TaskStore.load()) schedule(context, task)
+        FocusTimer.reschedule(context)
     }
 
     fun fire(context: Context, id: Long) {

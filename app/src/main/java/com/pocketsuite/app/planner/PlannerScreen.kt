@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -24,14 +25,17 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import java.util.Calendar
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlannerScreen() {
     val context = LocalContext.current
     val version = TaskStore.version
     val tasks = remember(version) { TaskStore.load() }
+    var tab by rememberSaveable { mutableStateOf(0) }
     var editing by remember { mutableStateOf<Task?>(null) }
+    var newDue by remember { mutableStateOf(0L) }
     var permissionChecks by remember { mutableStateOf(0) }
-    val notificationsOn = remember(permissionChecks, version) {
+    val notificationsOn = remember(permissionChecks, version, tab) {
         NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
@@ -40,62 +44,27 @@ fun PlannerScreen() {
     ) { permissionChecks++ }
 
     fun askForNotifications() {
-        if (Build.VERSION.SDK_INT >= 33) {
+        if (!notificationsOn && Build.VERSION.SDK_INT >= 33) {
             permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
-    val open = tasks.filter { !it.done }.sortedBy { if (it.due == 0L) Long.MAX_VALUE else it.due }
-    val done = tasks.filter { it.done }
-
-    fun setDone(task: Task, isDone: Boolean) {
-        val now = System.currentTimeMillis()
-        val updated = if (isDone && task.repeat != REPEAT_NONE) {
-            // A repeating task moves on to its next date instead of finishing.
-            val next = nextOccurrence(task.start, task.repeat, maxOf(now, task.due))
-            task.copy(due = next, remindAt = next)
-        } else if (isDone) {
-            task.copy(done = true, remindAt = 0L)
-        } else {
-            task.copy(done = false, remindAt = if (task.due > now) task.due else 0L)
-        }
-        Reminders.cancel(context, task.id)
-        TaskStore.upsert(updated)
-        Reminders.schedule(context, updated)
+    fun add(due: Long) {
+        newDue = due
+        editing = Task(id = System.currentTimeMillis(), title = "")
     }
 
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item {
-            Button(
-                onClick = { editing = Task(id = System.currentTimeMillis(), title = "") },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Add task") }
-        }
-        if (!notificationsOn) {
-            item {
-                Card {
-                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                        Text("Notifications are off, so reminders cannot appear.")
-                        TextButton(onClick = { openNotificationSettings(context) }) {
-                            Text("Open notification settings")
-                        }
-                    }
-                }
+    Column(Modifier.fillMaxSize()) {
+        PrimaryTabRow(selectedTabIndex = tab) {
+            listOf("Tasks", "Calendar", "Habits", "Focus").forEachIndexed { i, name ->
+                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(name) })
             }
         }
-        if (tasks.isEmpty()) item { Text("No tasks yet.") }
-        items(open, key = { it.id }) { task ->
-            TaskRow(task, onToggle = { setDone(task, it) }, onClick = { editing = task })
-        }
-        if (done.isNotEmpty()) {
-            item { Text("Done", style = MaterialTheme.typography.titleMedium) }
-            items(done, key = { it.id }) { task ->
-                TaskRow(task, onToggle = { setDone(task, it) }, onClick = { editing = task })
-            }
+        when (tab) {
+            0 -> TasksTab(tasks, notificationsOn, onAdd = { add(0L) }, onEdit = { editing = it })
+            1 -> CalendarTab(tasks, onAdd = { add(it) }, onEdit = { editing = it })
+            2 -> HabitsTab()
+            else -> FocusTab(notificationsOn, onStart = { askForNotifications() })
         }
     }
 
@@ -104,13 +73,14 @@ fun PlannerScreen() {
         TaskEditor(
             task = current,
             isNew = tasks.none { it.id == current.id },
+            initialDue = newDue,
             onCancel = { editing = null },
             onSave = { saved ->
                 editing = null
                 Reminders.cancel(context, saved.id)
                 TaskStore.upsert(saved)
                 Reminders.schedule(context, saved)
-                if (saved.remindAt > 0L && !notificationsOn) askForNotifications()
+                if (saved.remindAt > 0L) askForNotifications()
             },
             onDelete = {
                 editing = null
@@ -121,8 +91,70 @@ fun PlannerScreen() {
     }
 }
 
+fun setTaskDone(context: Context, task: Task, isDone: Boolean) {
+    val now = System.currentTimeMillis()
+    val updated = if (isDone && task.repeat != REPEAT_NONE) {
+        // A repeating task moves on to its next date instead of finishing.
+        val next = nextOccurrence(task.start, task.repeat, maxOf(now, task.due))
+        task.copy(due = next, remindAt = next)
+    } else if (isDone) {
+        task.copy(done = true, remindAt = 0L)
+    } else {
+        task.copy(done = false, remindAt = if (task.due > now) task.due else 0L)
+    }
+    Reminders.cancel(context, task.id)
+    TaskStore.upsert(updated)
+    Reminders.schedule(context, updated)
+}
+
 @Composable
-private fun TaskRow(task: Task, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
+fun NotificationWarning() {
+    val context = LocalContext.current
+    Card {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text("Notifications are off, so reminders cannot appear.")
+            TextButton(onClick = { openNotificationSettings(context) }) {
+                Text("Open notification settings")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TasksTab(
+    tasks: List<Task>,
+    notificationsOn: Boolean,
+    onAdd: () -> Unit,
+    onEdit: (Task) -> Unit
+) {
+    val context = LocalContext.current
+    val open = tasks.filter { !it.done }.sortedBy { if (it.due == 0L) Long.MAX_VALUE else it.due }
+    val done = tasks.filter { it.done }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("Add task") }
+        }
+        if (!notificationsOn) item { NotificationWarning() }
+        if (tasks.isEmpty()) item { Text("No tasks yet.") }
+        items(open, key = { it.id }) { task ->
+            TaskRow(task, onToggle = { setTaskDone(context, task, it) }, onClick = { onEdit(task) })
+        }
+        if (done.isNotEmpty()) {
+            item { Text("Done", style = MaterialTheme.typography.titleMedium) }
+            items(done, key = { it.id }) { task ->
+                TaskRow(task, onToggle = { setTaskDone(context, task, it) }, onClick = { onEdit(task) })
+            }
+        }
+    }
+}
+
+@Composable
+fun TaskRow(task: Task, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
     Card(onClick = onClick) {
         Row(
             Modifier.fillMaxWidth().padding(8.dp),
@@ -152,13 +184,14 @@ private fun TaskRow(task: Task, onToggle: (Boolean) -> Unit, onClick: () -> Unit
 private fun TaskEditor(
     task: Task,
     isNew: Boolean,
+    initialDue: Long,
     onCancel: () -> Unit,
     onSave: (Task) -> Unit,
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
     var title by remember { mutableStateOf(task.title) }
-    var due by remember { mutableStateOf(task.due) }
+    var due by remember { mutableStateOf(if (isNew) initialDue else task.due) }
     var repeat by remember { mutableStateOf(task.repeat) }
     var confirmDelete by remember { mutableStateOf(false) }
 

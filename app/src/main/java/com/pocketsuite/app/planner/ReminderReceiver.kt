@@ -11,6 +11,8 @@ class ReminderReceiver : BroadcastReceiver() {
         SuiteStore.init(context)
         if (intent.action == Reminders.ACTION_FIRE) {
             Reminders.fire(context, intent.getLongExtra("id", 0L))
+        } else if (intent.action == FocusTimer.ACTION_END) {
+            FocusTimer.fire(context)
         } else {
             Reminders.rescheduleAll(context)
         }
