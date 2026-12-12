@@ -4,6 +4,17 @@ plugins {
 }
 
 android {
+    signingConfigs {
+        getByName("debug") {
+            val keyPath = System.getenv("KEYSTORE_FILE")
+            if (keyPath != null) {
+                storeFile = file(keyPath)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
     namespace = "com.pocketsuite.app"
     compileSdk {
         version = release(37)
